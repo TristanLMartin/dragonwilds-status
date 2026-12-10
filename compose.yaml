@@ -1,0 +1,64 @@
+# dragonwilds-status: who's online on a RuneScape: Dragonwilds dedicated server.
+# Setup: cp .env.example .env, edit, then docker compose up -d --build
+name: dragonwilds-status
+services:
+  dragonwilds-status:
+    build: .
+    image: dragonwilds-status:local
+    container_name: dragonwilds-status
+    user: "1000:1000"
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+      GAME_CONTAINER: ${GAME_CONTAINER:-rsdw}
+      # The proxy below when the "docker" profile is on (COMPOSE_PROFILES=docker
+      # in .env); empty, which turns Docker data off, when it is not.
+      DOCKER_API: ${COMPOSE_PROFILES:+http://dockerproxy:2375}
+      DEFAULT_MAX_PLAYERS: ${DEFAULT_MAX_PLAYERS:-6}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+    volumes:
+      - ${DW_LOG_DIR:?set DW_LOG_DIR in .env}:/logs:ro       # the game's log folder (read-only)
+      - ${DW_STEAMAPPS_DIR:-./steamapps}:/steam:ro          # Steam build id + update time (optional)
+      - ./data:/data                                         # history.json (sessions, peak)
+    ports:
+      - "${DW_STATUS_BIND:-127.0.0.1}:${DW_STATUS_PORT:-8087}:8087"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    logging: {driver: json-file, options: {max-size: "1m", max-file: "2"}}
+    networks: [default, dockerproxy]
+    depends_on:
+      dockerproxy:
+        condition: service_started
+        # Not started (and not needed) when the "docker" profile is off.
+        required: false
+
+  # Docker API for dwstatus only: GET /containers/$GAME_CONTAINER/json and
+  # GET /containers/$GAME_CONTAINER/stats?stream=false. Everything else (listing,
+  # other containers, archive/export/logs/attach, any POST) -> 403. The rules are
+  # in dockerproxy/haproxy.cfg.template and replace the image's CONTAINERS=1 set,
+  # which would expose every GET under /containers, environment secrets included.
+  # Only runs with the "docker" profile (COMPOSE_PROFILES=docker in .env).
+  dockerproxy:
+    profiles: [docker]
+    image: tecnativa/docker-socket-proxy:v0.4.1
+    container_name: dragonwilds-status-dockerproxy
+    restart: unless-stopped
+    environment:
+      GAME_CONTAINER: ${GAME_CONTAINER:-rsdw}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./dockerproxy/haproxy.cfg.template:/usr/local/etc/haproxy/haproxy.cfg.template:ro
+    read_only: true
+    tmpfs: [/tmp, /run]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    logging: {driver: json-file, options: {max-size: "1m", max-file: "2"}}
+    networks: [dockerproxy]
+
+networks:
+  default: {}
+  dockerproxy:
+    internal: true
